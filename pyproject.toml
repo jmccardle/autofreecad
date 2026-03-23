@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autofreecad"
+version = "0.1.0"
+description = "FreeCAD MCP co-pilot — real-time 3D modeling with Claude"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp[cli]>=1.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

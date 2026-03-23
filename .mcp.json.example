@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "freecad": {
+      "type": "stdio",
+      "command": "{your home or projects directory}/autofreecad/.venv/bin/python",
+      "args": ["-m", "autofreecad.mcp_server"]
+    }
+  }
+}
