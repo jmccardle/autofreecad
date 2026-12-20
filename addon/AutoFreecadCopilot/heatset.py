@@ -58,9 +58,23 @@ COUNTERBORE_SPECS = {
 }
 
 
+# Flat (countersunk) head screws.  Cone geometry is given as measured on the
+# actual screw rather than a nominal angle: imperial wood screws vary a lot.
+COUNTERSINK_SPECS = {
+    "#12_flat_wood": {      # #12 x 1-1/2" flat-head wood screw, caliper-measured
+        "head_d": 10.5,     # flat head Ø, mm
+        "cone_len": 4.5,    # head flat -> end of cone (reaches shank_d), mm
+        "shank_d": 4.4,     # unthreaded shank Ø at the cone's end, mm
+        "clear_d": 6.0,     # clearance: passes the 5.49 (#12 nominal) threads
+        "fit": 0.15,        # radial clearance on the cone seat, mm
+    },
+}
+
+
 def list_specs():
-    """Return the available insert and counterbore spec names."""
-    return {"inserts": sorted(INSERT_SPECS), "counterbores": sorted(COUNTERBORE_SPECS)}
+    """Return the available insert, counterbore and countersink spec names."""
+    return {"inserts": sorted(INSERT_SPECS), "counterbores": sorted(COUNTERBORE_SPECS),
+            "countersinks": sorted(COUNTERSINK_SPECS)}
 
 
 # --- Geometry helpers -----------------------------------------------------
@@ -191,6 +205,50 @@ def screw_counterbore(body_name, point, axis, size, name=None, through=True,
     pts += [(0.0, -L)]
     g = _stepped_revolve_cut(body_name, point, axis, pts, name, doc)
     print(f"{name}: head Ø{spec['head_d']} x {hd}mm pocket -> clearance "
+          f"Ø{spec['clear_d']} {'through' if through else 'blind'}  "
+          f"@ {tuple(round(c,2) for c in point)}")
+    return g
+
+
+def countersunk_screw(body_name, point, axis, size, name=None, through=True,
+                      access_d=None, access_len=0.0, doc=None, **overrides):
+    """Cut a cone seat for a flat-head screw, plus shank clearance.
+
+    point: axis location where the head's FLAT face sits when seated (the
+           seat mouth).  axis: into material, i.e. the driving direction.
+    access_d / access_len: optional cylindrical bore of Ø access_d running
+           BACK from the seat mouth (against axis) for access_len mm, for a
+           seat recessed deep inside the part (driver + head pass through it).
+           Omit for a seat flush with a surface.
+    """
+    spec = dict(COUNTERSINK_SPECS[size]); spec.update(overrides)
+    name = name or f"Countersink_{size}"
+    O = _overshoot(body_name, doc)
+    seat_r = spec["head_d"] / 2.0 + spec["fit"]
+    k = (spec["head_d"] - spec["shank_d"]) / 2.0 / spec["cone_len"]  # dr/dv
+    cr = spec["clear_d"] / 2.0
+    if cr >= seat_r:
+        raise ValueError(f"clear_d {spec['clear_d']} swallows the head seat")
+    v_end = (seat_r - cr) / k              # where the cone meets the clearance
+    L = 0.6
+    if access_len > 0:
+        if access_d is None or access_d / 2.0 <= seat_r:
+            raise ValueError(f"access_d must exceed the seat Ø {2 * seat_r:.2f}")
+        ar = access_d / 2.0
+        pts = [(ar, -access_len - L), (ar, 0.0), (seat_r, 0.0)]
+        start_v = -access_len - L
+    else:
+        pts = [(seat_r + k * L, -L)]       # cone continues above the surface
+        start_v = -L
+    pts += [(cr, v_end)]
+    if through:
+        pts += [(cr, v_end + O), (0.0, v_end + O)]
+    else:
+        pts += [(0.0, v_end)]
+    pts += [(0.0, start_v)]
+    g = _stepped_revolve_cut(body_name, point, axis, pts, name, doc)
+    print(f"{name}: cone seat Ø{2 * seat_r:.2f} -> Ø{spec['clear_d']} over "
+          f"{v_end:.2f}mm, access Ø{access_d} x {access_len:.2f}mm, clearance "
           f"Ø{spec['clear_d']} {'through' if through else 'blind'}  "
           f"@ {tuple(round(c,2) for c in point)}")
     return g
