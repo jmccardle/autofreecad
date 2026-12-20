@@ -550,43 +550,54 @@ def heatset_insert(
 
 
 @mcp.tool()
-def screw_counterbore(
+def screw_hole(
     body: str,
     point: list[float],
     axis: list[float],
     size: str = "M3_panhead",
     name: str | None = None,
     through: bool = True,
-    head_d: float | None = None,
-    head_depth: float | None = None,
-    clear_d: float | None = None,
+    access_d: float | None = None,
+    access_len: float = 0.0,
+    overrides: dict[str, float] | None = None,
 ) -> list:
-    """Cut a counterbored screw hole (head pocket + shank clearance) into a
-    PartDesign body — e.g. a pan-head pocket on a mating part.  Give it the same
-    point/axis as a heat-set insert to guarantee a coaxial, aligned through-hole.
+    """Cut the head side of a screw joint into a PartDesign body: a head seat plus
+    shank clearance.  The seat shape follows the screw's head type in the spec
+    table: a flat-bottomed counterbore for pan heads, a cone matched to the
+    measured head for flat (countersunk) heads.  Pair with heatset_insert on the
+    mating part using the same point/axis for a coaxial joint.
 
     Args:
         body: PartDesign body name to cut into.
-        point: [x, y, z] global coords of the axis on the HEAD (entry) face.
-        axis:  [x, y, z] global direction pointing INTO the material.
-        size:  Key into the counterbore spec table (e.g. "M3_panhead").
+        point: [x, y, z] global coords on the axis where the TOP of the seated head
+               lies (the entry face, for a surface seat).
+        axis:  [x, y, z] global direction pointing INTO the material (the driving
+               direction).
+        size:  Key into heatset.SCREW_SPECS (e.g. "M3_panhead", "#12_flat_wood").
+               heatset.list_specs() lists them; an unknown size errors with the list.
         name:  Optional feature name (default "Screw_<size>").
         through: Extend the shank clearance past the far side of the part.
-        head_d / head_depth / clear_d: Optional spec overrides (mm).
+        access_d / access_len: Optional bore of Ø access_d running back from point
+               (against axis) for access_len mm, so the seat can sit deep inside
+               the part, e.g. an angled screw driven from an underside.
+        overrides: Spec fields to change for this hole, e.g. {"clear_d": 3.4}.
+               Pan heads: head_d, head_depth, clear_d.  Flat heads: head_d,
+               cone_len, shank_d, clear_d, fit.
     """
-    over = "".join(
-        f", {k}={v}" for k, v in
-        (("head_d", head_d), ("head_depth", head_depth), ("clear_d", clear_d))
-        if v is not None
-    )
+    bad = [k for k in (overrides or {}) if not k.isidentifier()]
+    if bad:
+        return [f"screw_hole: invalid override field name(s) {bad}"]
+    extra = "".join(f", {k}={v!r}" for k, v in (overrides or {}).items())
+    if access_len:
+        extra += f", access_d={access_d!r}, access_len={access_len!r}"
     nm = f", name={name!r}" if name else ""
     code = (
         "import importlib, heatset; importlib.reload(heatset)\n"
-        f"heatset.screw_counterbore({body!r}, {tuple(point)}, {tuple(axis)}, "
-        f"{size!r}, through={through}{nm}{over})\n"
+        f"heatset.screw_hole({body!r}, {tuple(point)}, {tuple(axis)}, "
+        f"{size!r}, through={through}{nm}{extra})\n"
         "import FreeCADGui as _g; _g.SendMsgToActiveView('ViewFit')"
     )
-    return _exec_and_report(code, f"screw_counterbore {size} into {body}")
+    return _exec_and_report(code, f"screw_hole {size} into {body}")
 
 
 def main():

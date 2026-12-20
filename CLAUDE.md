@@ -59,6 +59,10 @@ Pythons — `.venv/bin/python -m ensurepip` first).
 | `undo(doc_name?)` | Undo last operation (Ctrl+Z equivalent) |
 | `manual(topic?)` | Look up FreeCAD API reference (24 topics: primitives, advanced, shell, loft, sweep, revolution, mirror, helix, arrays, color, etc.) |
 | `manage_document(operation, name?)` | create/list/save/close documents |
+| `heatset_insert(body, point, axis, size?, through?, hole_d?)` | Threaded side of a joint: melt-fit insert bore + lead-in chamfer |
+| `screw_hole(body, point, axis, size?, through?, access_d?, access_len?, overrides?)` | Head side of a joint: counterbore (pan heads) or measured cone seat (flat heads) + clearance; optional access bore for recessed seats |
+
+Fastener specs live in `addon/AutoFreecadCopilot/heatset.py` (`INSERT_SPECS`, `SCREW_SPECS`, keyed by fastener; the screw's `head` type picks the seat shape). Give an insert and its screw hole the same point/axis for a coaxial joint.
 
 ## FreeCAD Environment
 

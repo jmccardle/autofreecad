@@ -12,8 +12,9 @@ API and has no dependency on the venv side.
 
 Conventions
 -----------
-* ``point``  : (x, y, z) global coords of the axis on the ENTRY face (the flush
-               face for an insert, the head face for a counterbore).
+* ``point``  : (x, y, z) global coords of the axis on the ENTRY face: the flush
+               face for an insert; for a screw hole, where the top of the seated
+               head lies (the entry face, unless an access bore recesses it).
 * ``axis``   : (x, y, z) global direction pointing INTO the material from that
                face.  For a flush face whose outward normal is +Z, pass (0, 0, -1)
                is WRONG — pass the into-material direction, e.g. (0, 0, 1).
@@ -49,32 +50,44 @@ INSERT_SPECS = {
     },
 }
 
-COUNTERBORE_SPECS = {
+# Screws, keyed by the screw.  The head type decides the seat shape:
+#   "pan"  (pan/socket/round heads) -> flat-bottomed counterbore:
+#          head_d (pocket Ø), head_depth (pocket depth)
+#   "flat" (countersunk heads)      -> cone seat, from MEASURED head geometry
+#          rather than a nominal angle (imperial wood screws vary a lot):
+#          head_d, cone_len (head flat -> where the cone reaches shank_d),
+#          shank_d, fit (radial clearance on the cone)
+# clear_d is the shank clearance; it must pass the threads, or they bite the
+# clamped part and stop the screw pulling it tight.
+SCREW_SPECS = {
     "M3_panhead": {
-        "clear_d": 3.1,     # screw-shank clearance Ø, mm
-        "head_d": 5.8,      # pan-head pocket Ø, mm
-        "head_depth": 2.3,  # pocket depth from the head face, mm
+        "head": "pan",
+        "head_d": 5.8,      # pocket Ø, mm
+        "head_depth": 2.3,  # pocket depth, mm
+        "clear_d": 3.1,
     },
-}
-
-
-# Flat (countersunk) head screws.  Cone geometry is given as measured on the
-# actual screw rather than a nominal angle: imperial wood screws vary a lot.
-COUNTERSINK_SPECS = {
     "#12_flat_wood": {      # #12 x 1-1/2" flat-head wood screw, caliper-measured
-        "head_d": 10.5,     # flat head Ø, mm
-        "cone_len": 4.5,    # head flat -> end of cone (reaches shank_d), mm
-        "shank_d": 4.4,     # unthreaded shank Ø at the cone's end, mm
-        "clear_d": 6.0,     # clearance: passes the 5.49 (#12 nominal) threads
-        "fit": 0.15,        # radial clearance on the cone seat, mm
+        "head": "flat",
+        "head_d": 10.5,
+        "cone_len": 4.5,
+        "shank_d": 4.4,
+        "clear_d": 6.0,     # passes the 5.49 (#12 nominal) threads
+        "fit": 0.15,
     },
 }
 
 
 def list_specs():
-    """Return the available insert, counterbore and countersink spec names."""
-    return {"inserts": sorted(INSERT_SPECS), "counterbores": sorted(COUNTERBORE_SPECS),
-            "countersinks": sorted(COUNTERSINK_SPECS)}
+    """Return the available insert and screw spec names."""
+    return {"inserts": sorted(INSERT_SPECS), "screws": sorted(SCREW_SPECS)}
+
+
+def _spec(table, kind, size, overrides):
+    if size not in table:
+        raise ValueError(f"unknown {kind} size {size!r}; available: {sorted(table)} "
+                         f"(add an entry to heatset.{kind.upper()}_SPECS)")
+    spec = dict(table[size]); spec.update(overrides)
+    return spec
 
 
 # --- Geometry helpers -----------------------------------------------------
@@ -152,7 +165,7 @@ def heatset_insert(body_name, point, axis, size, name=None, through=True,
     overrides: any spec field (hole_d, insert_len, screw_clear_d, chamfer_depth,
                chamfer_d) to override the table.
     """
-    spec = dict(INSERT_SPECS[size]); spec.update(overrides)
+    spec = _spec(INSERT_SPECS, "insert", size, overrides)
     if spec.get("hole_d") is None:
         raise ValueError(
             f"INSERT_SPECS['{size}']['hole_d'] is unset — supply the datasheet "
@@ -185,70 +198,70 @@ def heatset_insert(body_name, point, axis, size, name=None, through=True,
     return g
 
 
-def screw_counterbore(body_name, point, axis, size, name=None, through=True,
-                      doc=None, **overrides):
-    """Cut a counterbored screw hole (head pocket + shank clearance) — e.g. a
-    pan-head pocket on a mating part, coaxial with an insert if given the same
-    axis point/direction."""
-    spec = dict(COUNTERBORE_SPECS[size]); spec.update(overrides)
+def screw_hole(body_name, point, axis, size, name=None, through=True,
+               access_d=None, access_len=0.0, doc=None, **overrides):
+    """Cut the head side of a screw joint: a head seat plus shank clearance.
+
+    The seat shape follows the screw's head type in SCREW_SPECS: a flat-bottomed
+    counterbore for "pan" heads, a cone matched to the measured head for "flat"
+    (countersunk) heads.  Give the mating heat-set insert the same axis for a
+    coaxial joint.
+
+    point: axis location where the TOP of the seated head lies (flush with the
+           entry face for a surface seat).  axis: into material, i.e. the
+           driving direction.
+    access_d / access_len: optional bore of Ø access_d running BACK from point
+           (against axis) for access_len mm, so the seat can sit deep inside the
+           part and the head and driver pass through it.  Omit for a seat at the
+           surface.
+    overrides: any spec field (head_d, clear_d, ...) for this one hole.
+    """
+    spec = _spec(SCREW_SPECS, "screw", size, overrides)
+    head = spec["head"]
     name = name or f"Screw_{size}"
     O = _overshoot(body_name, doc)
-    hr = spec["head_d"] / 2.0
     cr = spec["clear_d"] / 2.0
-    hd = spec["head_depth"]
-    L = 0.6
-    pts = [(hr, -L), (hr, hd)]
-    if through:
-        pts += [(cr, hd), (cr, hd + O), (0.0, hd + O)]
-    else:                                 # blind head pocket only
-        pts += [(0.0, hd)]
-    pts += [(0.0, -L)]
-    g = _stepped_revolve_cut(body_name, point, axis, pts, name, doc)
-    print(f"{name}: head Ø{spec['head_d']} x {hd}mm pocket -> clearance "
-          f"Ø{spec['clear_d']} {'through' if through else 'blind'}  "
-          f"@ {tuple(round(c,2) for c in point)}")
-    return g
+    L = 0.6                                   # lead past the entry face
+    start_v = -access_len - L if access_len > 0 else -L
 
-
-def countersunk_screw(body_name, point, axis, size, name=None, through=True,
-                      access_d=None, access_len=0.0, doc=None, **overrides):
-    """Cut a cone seat for a flat-head screw, plus shank clearance.
-
-    point: axis location where the head's FLAT face sits when seated (the
-           seat mouth).  axis: into material, i.e. the driving direction.
-    access_d / access_len: optional cylindrical bore of Ø access_d running
-           BACK from the seat mouth (against axis) for access_len mm, for a
-           seat recessed deep inside the part (driver + head pass through it).
-           Omit for a seat flush with a surface.
-    """
-    spec = dict(COUNTERSINK_SPECS[size]); spec.update(overrides)
-    name = name or f"Countersink_{size}"
-    O = _overshoot(body_name, doc)
-    seat_r = spec["head_d"] / 2.0 + spec["fit"]
-    k = (spec["head_d"] - spec["shank_d"]) / 2.0 / spec["cone_len"]  # dr/dv
-    cr = spec["clear_d"] / 2.0
+    if head == "pan":
+        seat_r = spec["head_d"] / 2.0
+        end_v = spec["head_depth"]
+        seat = [(seat_r, 0.0 if access_len > 0 else start_v), (seat_r, end_v)]
+        if through:
+            seat.append((cr, end_v))
+        desc = f"counterbore Ø{spec['head_d']} x {end_v}mm"
+    elif head == "flat":
+        seat_r = spec["head_d"] / 2.0 + spec["fit"]
+        k = (spec["head_d"] - spec["shank_d"]) / 2.0 / spec["cone_len"]  # dr/dv
+        end_v = (seat_r - cr) / k             # where the cone meets the clearance
+        if access_len > 0:
+            seat = [(seat_r, 0.0)]
+        else:
+            seat = [(seat_r + k * L, -L)]     # cone continues above the surface
+        seat.append((cr, end_v))
+        desc = f"cone seat Ø{2 * seat_r:.2f} -> Ø{spec['clear_d']} over {end_v:.2f}mm"
+    else:
+        raise ValueError(f"SCREW_SPECS[{size!r}]: unknown head type {head!r} "
+                         f"(expected 'pan' or 'flat')")
     if cr >= seat_r:
-        raise ValueError(f"clear_d {spec['clear_d']} swallows the head seat")
-    v_end = (seat_r - cr) / k              # where the cone meets the clearance
-    L = 0.6
+        raise ValueError(f"clear_d {spec['clear_d']} swallows the head seat "
+                         f"(Ø{2 * seat_r:.2f})")
+
+    pts = []
     if access_len > 0:
         if access_d is None or access_d / 2.0 <= seat_r:
-            raise ValueError(f"access_d must exceed the seat Ø {2 * seat_r:.2f}")
-        ar = access_d / 2.0
-        pts = [(ar, -access_len - L), (ar, 0.0), (seat_r, 0.0)]
-        start_v = -access_len - L
-    else:
-        pts = [(seat_r + k * L, -L)]       # cone continues above the surface
-        start_v = -L
-    pts += [(cr, v_end)]
+            raise ValueError(f"access_d must exceed the head seat Ø{2 * seat_r:.2f}")
+        pts += [(access_d / 2.0, start_v), (access_d / 2.0, 0.0)]
+        desc += f", access Ø{access_d} x {access_len:.2f}mm"
+    pts += seat
     if through:
-        pts += [(cr, v_end + O), (0.0, v_end + O)]
+        pts += [(cr, end_v + O), (0.0, end_v + O)]
     else:
-        pts += [(0.0, v_end)]
+        pts += [(0.0, end_v)]
     pts += [(0.0, start_v)]
+
     g = _stepped_revolve_cut(body_name, point, axis, pts, name, doc)
-    print(f"{name}: cone seat Ø{2 * seat_r:.2f} -> Ø{spec['clear_d']} over "
-          f"{v_end:.2f}mm, access Ø{access_d} x {access_len:.2f}mm, clearance "
-          f"Ø{spec['clear_d']} {'through' if through else 'blind'}  "
-          f"@ {tuple(round(c,2) for c in point)}")
+    print(f"{name}: {desc} -> clearance Ø{spec['clear_d']} "
+          f"{'through' if through else 'blind'}  @ {tuple(round(c, 2) for c in point)}")
     return g
