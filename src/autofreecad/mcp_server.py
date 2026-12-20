@@ -492,6 +492,103 @@ def manage_document(
     return _send(req)
 
 
+def _exec_and_report(code: str, header: str) -> list:
+    """Run generated code in FreeCAD and format output + screenshot like execute_code."""
+    result = _send({"action": "execute_code", "code": code})
+    text = header
+    out = result.get("output", "")
+    err = result.get("error")
+    if out:
+        text += "\n" + out.strip()
+    if err:
+        text += f"\n--- ERROR ---\n{err}"
+    parts = [text]
+    parts.extend(_extract_screenshot(result))
+    return parts
+
+
+@mcp.tool()
+def heatset_insert(
+    body: str,
+    point: list[float],
+    axis: list[float],
+    size: str = "M3",
+    name: str | None = None,
+    through: bool = True,
+    hole_d: float | None = None,
+) -> list:
+    """Cut a parametric heat-set-insert bore into a PartDesign body — one revolved
+    sketch that captures the whole stepped bore: a lead-in chamfer mouth (also a
+    print-friendly sloped top), a straight melt-fit hole, and the machine-screw
+    clearance below it.
+
+    Concentric alignment with a mating through-hole is free: give the mating
+    feature the same point/axis.
+
+    Args:
+        body: PartDesign body name to cut into (e.g. "Body002").
+        point: [x, y, z] global coords of the axis on the FLUSH (entry) face.
+        axis:  [x, y, z] global direction pointing INTO the material from that face.
+        size:  Key into the spec table (e.g. "M3").
+        name:  Optional feature name (default "HeatSet_<size>").
+        through: Extend the screw clearance past the far side of the part.
+        hole_d: Datasheet recommended melt-fit hole Ø (mm).  Required if the spec
+                table's hole_d for this size is unset; overrides it otherwise.
+
+    Tip: heatset.face_axis(body, face_index) returns (center, into_material_dir)
+    for a planar face if you want to derive point/axis from geometry.
+    """
+    over = f", hole_d={hole_d}" if hole_d is not None else ""
+    nm = f", name={name!r}" if name else ""
+    code = (
+        "import importlib, heatset; importlib.reload(heatset)\n"
+        f"heatset.heatset_insert({body!r}, {tuple(point)}, {tuple(axis)}, "
+        f"{size!r}, through={through}{nm}{over})\n"
+        "import FreeCADGui as _g; _g.SendMsgToActiveView('ViewFit')"
+    )
+    return _exec_and_report(code, f"heatset_insert {size} into {body}")
+
+
+@mcp.tool()
+def screw_counterbore(
+    body: str,
+    point: list[float],
+    axis: list[float],
+    size: str = "M3_panhead",
+    name: str | None = None,
+    through: bool = True,
+    head_d: float | None = None,
+    head_depth: float | None = None,
+    clear_d: float | None = None,
+) -> list:
+    """Cut a counterbored screw hole (head pocket + shank clearance) into a
+    PartDesign body — e.g. a pan-head pocket on a mating part.  Give it the same
+    point/axis as a heat-set insert to guarantee a coaxial, aligned through-hole.
+
+    Args:
+        body: PartDesign body name to cut into.
+        point: [x, y, z] global coords of the axis on the HEAD (entry) face.
+        axis:  [x, y, z] global direction pointing INTO the material.
+        size:  Key into the counterbore spec table (e.g. "M3_panhead").
+        name:  Optional feature name (default "Screw_<size>").
+        through: Extend the shank clearance past the far side of the part.
+        head_d / head_depth / clear_d: Optional spec overrides (mm).
+    """
+    over = "".join(
+        f", {k}={v}" for k, v in
+        (("head_d", head_d), ("head_depth", head_depth), ("clear_d", clear_d))
+        if v is not None
+    )
+    nm = f", name={name!r}" if name else ""
+    code = (
+        "import importlib, heatset; importlib.reload(heatset)\n"
+        f"heatset.screw_counterbore({body!r}, {tuple(point)}, {tuple(axis)}, "
+        f"{size!r}, through={through}{nm}{over})\n"
+        "import FreeCADGui as _g; _g.SendMsgToActiveView('ViewFit')"
+    )
+    return _exec_and_report(code, f"screw_counterbore {size} into {body}")
+
+
 def main():
     mcp.run(transport="stdio")
 
