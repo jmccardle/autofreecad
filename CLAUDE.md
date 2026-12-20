@@ -33,7 +33,14 @@ python3 scripts/install_addon.py
 
 # 4. Verify
 .venv/bin/python scripts/verify_setup.py
+
+# 5. Register the MCP server with Claude Code (opt-in; .mcp.json is gitignored)
+sed "s|{your home or projects directory}/autofreecad|$PWD|" .mcp.json.example > .mcp.json
 ```
+
+If the server shows `CONNECTION_CLOSED` after rebuilding the venv, the package
+isn't installed in it: rerun step 1 (`python3 -m venv` may omit pip on newer
+Pythons — `.venv/bin/python -m ensurepip` first).
 
 ## MCP Tools
 
